@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tennessee Volunteers Scoreboard</title>
+<style>
+:root{--bg:#fff;--fg:#161616;--mute:#6b6b6b;--line:#e5e2da;--hi:#fff0e0;--gold:#ff8200;--win:#1d7a3a;--loss:#b3261e}
+@media (prefers-color-scheme:dark){:root{--bg:#17171a;--fg:#eee;--mute:#9a9a9a;--line:#303034;--hi:#35271a;--win:#5cc47c;--loss:#ff7b72}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.35 system-ui,sans-serif}
+header{background:#ff8200;color:#000;display:flex;align-items:center;gap:6px;padding:7px 10px}
+header b{flex:1;font-size:14px}
+button{font:inherit;cursor:pointer;background:none;border:1px solid #000;color:#000;border-radius:12px;padding:2px 10px}
+button[aria-pressed=true]{background:#fff;border-color:#fff;color:#000;font-weight:600}
+main{padding:8px 10px 10px}
+h2{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute);margin:10px 0 4px}
+.next{background:var(--hi);border-left:3px solid var(--gold);border-radius:4px;padding:8px 10px}
+.next strong{display:block;font-size:15px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:3px 4px;border-bottom:1px solid var(--line);text-align:left}
+th{font-size:11px;color:var(--mute);font-weight:500}
+.r{text-align:right;white-space:nowrap}
+tr.me{background:var(--hi);font-weight:700}
+.W{color:var(--win);font-weight:700}.L{color:var(--loss);font-weight:700}
+.mute{color:var(--mute);font-size:11px}
+</style>
+</head>
+<body>
+<header><b>Tennessee Volunteers</b>
+<button data-s="bb">Basketball</button><button data-s="fb">Football</button></header>
+<main id="out">Loading…</main>
+<script>
+const ID = "2633";
+const SPORTS = {
+  bb: { path: "basketball/mens-college-basketball", group: 23 },
+  fb: { path: "football/college-football", group: 8 }
+};
+const BASE = "https://site.api.espn.com/apis/";
+let current = "bb", timer;
+
+const get = async url => {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+};
+const el = (tag, text, cls) => {
+  const e = document.createElement(tag);
+  if (text != null) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+};
+const score = c => c.score == null ? "" : (c.score.displayValue ?? c.score);
+
+async function schedule(path, season) {
+  const url = BASE + "site/v2/sports/" + path + "/teams/" + ID + "/schedule";
+  const results = await Promise.allSettled([2, 3].map(t =>
+    get(url + "?seasontype=" + t + (season ? "&season=" + season : ""))));
+  if (results.every(r => r.status === "rejected")) throw results[0].reason;
+  const events = new Map();
+  let year;
+  for (const r of results) {
+    if (r.status !== "fulfilled") continue;
+    year = year || r.value.requestedSeason?.year || r.value.season?.year;
+    for (const e of r.value.events || []) events.set(e.id, e);
+  }
+  return { year, events: [...events.values()].sort((a, b) => new Date(a.date) - new Date(b.date)) };
+}
+
+function parse(e) {
+  const c = e.competitions[0];
+  const us = c.competitors.find(x => String(x.team?.id ?? x.id) === ID);
+  const them = c.competitors.find(x => x !== us);
+  const status = c.status || e.status;
+  const rank = them.curatedRank?.current;
+  return {
+    id: e.id, date: new Date(e.date), timeValid: e.timeValid !== false,
+    state: status.type.state, completed: status.type.completed,
+    detail: status.type.shortDetail, us, them,
+    opp: (c.neutralSite || us.homeAway === "home" ? "vs " : "at ") +
+         (rank && rank <= 25 ? "#" + rank + " " : "") +
+         (them.team.shortDisplayName || them.team.displayName),
+    tv: (c.broadcasts || []).map(b => b.media?.shortName).filter(Boolean).join(", ")
+  };
+}
+
+const day = d => d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+const time = d => d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+
+async function liveScore(path, game) {
+  try {
+    const s = await get(BASE + "site/v2/sports/" + path + "/summary?event=" + game.id);
+    const c = s.header.competitions[0];
+    const pick = id => c.competitors.find(x => String(x.id) === id);
+    game.us = pick(ID);
+    game.them = c.competitors.find(x => String(x.id) !== ID);
+    game.detail = c.status.type.shortDetail;
+  } catch (e) { /* keep what the schedule gave us */ }
+}
+
+function nextBox(cfg, live, next) {
+  const box = el("div", null, "next");
+  if (live) {
+    box.append(el("strong", "LIVE: Tennessee " + score(live.us) + ", " + live.opp.replace(/^(vs|at) /, "") + " " + score(live.them)),
+               el("div", live.detail));
+  } else if (next) {
+    box.append(el("strong", next.opp),
+               el("div", day(next.date) + " · " + (next.timeValid ? time(next.date) : "Time TBA") +
+                         (next.tv ? " · " + next.tv : "")));
+  } else if (cfg.fallback && new Date(cfg.fallback.date) > new Date()) {
+    box.append(el("strong", cfg.fallback.text),
+               el("div", day(new Date(cfg.fallback.date)) + ", 2027 · Time TBA"));
+  } else {
+    box.append(el("div", "No upcoming game listed yet."));
+  }
+  return box;
+}
+
+function scoresTable(games) {
+  const t = el("table");
+  for (const g of games) {
+    const res = g.us.winner ? "W" : "L";
+    const tr = el("tr");
+    tr.append(el("td", day(g.date), "mute"), el("td", g.opp),
+              el("td", res, res), el("td", score(g.us) + "–" + score(g.them), "r"));
+    t.append(tr);
+  }
+  return t;
+}
+
+function findEntries(node) {
+  return [...(node.standings?.entries || []), ...(node.children || []).flatMap(findEntries)];
+}
+
+function standingsTable(data) {
+  const rows = findEntries(data).map(e => {
+    const stat = type => e.stats.find(s => s.type === type);
+    const rec = type => stat(type)?.summary ?? stat(type)?.displayValue ?? "–";
+    const pct = r => { const [w, l] = r.split("-").map(Number); return w + l ? w / (w + l) : 0; };
+    const conf = rec("vsconf"), all = rec("total");
+    return { id: String(e.team.id), name: e.team.shortDisplayName || e.team.displayName,
+             conf, all, seed: stat("playoffseed")?.value || 0, c: pct(conf), a: pct(all) };
+  });
+  if (!rows.length) throw new Error("empty");
+  rows.sort(rows.every(r => r.seed) ? (x, y) => x.seed - y.seed : (x, y) => y.c - x.c || y.a - x.a);
+  const t = el("table"), head = el("tr");
+  head.append(el("th", "SEC"), el("th", "Conf", "r"), el("th", "Overall", "r"));
+  t.append(head);
+  rows.forEach((r, i) => {
+    const tr = el("tr", null, r.id === ID ? "me" : "");
+    tr.append(el("td", (i + 1) + ". " + r.name), el("td", r.conf, "r"), el("td", r.all, "r"));
+    t.append(tr);
+  });
+  return t;
+}
+
+async function render() {
+  clearTimeout(timer);
+  const key = current, cfg = SPORTS[key], out = document.getElementById("out");
+  document.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.s === key));
+  const [sch, std] = await Promise.allSettled([
+    schedule(cfg.path),
+    get(BASE + "v2/sports/" + cfg.path + "/standings?group=" + cfg.group)
+  ]);
+  const parts = [];
+  let live;
+  if (sch.status === "fulfilled") {
+    const games = sch.value.events.map(parse);
+    live = games.find(g => g.state === "in");
+    const done = games.filter(g => g.completed).reverse();
+    let next = games.find(g => g.state === "pre" && g.date > Date.now() - 6 * 36e5);
+    if (!live && !next && sch.value.year) {
+      try {
+        next = (await schedule(cfg.path, sch.value.year + 1)).events.map(parse)
+          .find(g => g.state === "pre" && g.date > Date.now());
+      } catch (e) {}
+    }
+    if (live) await liveScore(cfg.path, live);
+    parts.push(el("h2", live ? "Now playing" : "Next game"), nextBox(cfg, live, next),
+               el("h2", "Recent scores"),
+               done.length ? scoresTable(done.slice(0, 5)) : el("div", "No results yet.", "mute"));
+  } else {
+    parts.push(el("p", "Couldn't load scores. Will retry."));
+  }
+  parts.push(el("h2", "Standings"));
+  try { parts.push(standingsTable(std.value)); }
+  catch (e) { parts.push(el("div", "Standings unavailable right now.", "mute")); }
+  parts.push(el("p", "ESPN data · updated " + time(new Date()), "mute"));
+  if (key !== current) return;           // user switched tabs mid-load
+  out.replaceChildren(...parts);
+  timer = setTimeout(render, live ? 30000 : 600000);
+}
+
+document.querySelectorAll("button").forEach(b => b.onclick = () => {
+  current = b.dataset.s;
+  document.getElementById("out").textContent = "Loading…";
+  render();
+});
+render();
+</script>
+</body>
+</html>
