@@ -24,6 +24,7 @@ th{font-size:11px;color:var(--mute);font-weight:500}
 tr.me{background:var(--hi);font-weight:700}
 .W{color:var(--win);font-weight:700}.L{color:var(--loss);font-weight:700}
 .mute{color:var(--mute);font-size:11px}
+.scroll{max-height:260px;overflow-y:auto}
 </style>
 </head>
 <body>
@@ -128,6 +129,12 @@ function scoresTable(games) {
   return t;
 }
 
+function scoresBox(games) {
+  const box = el("div", null, "scroll");
+  box.append(scoresTable(games));
+  return box;
+}
+
 function findEntries(node) {
   return [...(node.standings?.entries || []), ...(node.children || []).flatMap(findEntries)];
 }
@@ -177,8 +184,8 @@ async function render() {
     }
     if (live) await liveScore(cfg.path, live);
     parts.push(el("h2", live ? "Now playing" : "Next game"), nextBox(cfg, live, next),
-               el("h2", "Recent scores"),
-               done.length ? scoresTable(done.slice(0, 5)) : el("div", "No results yet.", "mute"));
+               el("h2", "Season results (" + done.length + " games)"),
+               done.length ? scoresBox(done) : el("div", "No results yet.", "mute"));
   } else {
     parts.push(el("p", "Couldn't load scores. Will retry."));
   }
@@ -187,7 +194,10 @@ async function render() {
   catch (e) { parts.push(el("div", "Standings unavailable right now.", "mute")); }
   parts.push(el("p", "ESPN data · updated " + time(new Date()), "mute"));
   if (key !== current) return;           // user switched tabs mid-load
+  const top = out.querySelector(".scroll")?.scrollTop || 0;
   out.replaceChildren(...parts);
+  const list = out.querySelector(".scroll");
+  if (list) list.scrollTop = top;
   timer = setTimeout(render, live ? 30000 : 600000);
 }
 
